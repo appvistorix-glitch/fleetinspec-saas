@@ -1,0 +1,1066 @@
+// FleetInspec - Sistema de Vistoria Digital Veicular
+// Schema Prisma Completo
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================
+// 1. MULTI-TENANCY E EMPRESAS
+// =====================================================
+
+model Tenant {
+  id          String   @id @default(uuid())
+  razaoSocial String   @map("razao_social")
+  nomeFantasia String  @map("nome_fantasia")
+  cnpj        String   @unique
+  email       String
+  telefone    String?
+  
+  // Endereço
+  cep         String?
+  logradouro  String?
+  numero      String?
+  complemento String?
+  bairro      String?
+  cidade      String?
+  estado      String?  @db.Char(2)
+  
+  // Configurações
+  logoUrl     String?  @map("logo_url")
+  website     String?
+  responsavelNome String? @map("responsavel_nome")
+  responsavelEmail String? @map("responsavel_email")
+  responsavelTelefone String? @map("responsavel_telefone")
+  
+  // Plano e limites
+  plano       Plano    @default(TRIAL)
+  status      TenantStatus @default(ATIVO)
+  limiteUsuarios Int   @default(5) @map("limite_usuarios")
+  limiteVeiculos Int  @default(10) @map("limite_veiculos")
+  limiteArmazenamentoGb Int @default(5) @map("limite_armazenamento_gb")
+  armazenamentoUsadoMb Int @default(0) @map("armazenamento_usado_mb")
+  
+  // Configurações
+  fusoHorario String   @default("America/Sao_Paulo") @map("fuso_horario")
+  formatoData String   @default("DD/MM/YYYY") @map("formato_data")
+  moeda       String   @default("BRL")
+  
+  // Datas
+  dataCriacao DateTime @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime @updatedAt @map("data_atualizacao")
+  dataExpiracao DateTime? @map("data_expiracao")
+  
+  // Relacionamentos
+  branches    Branch[]
+  users       User[]
+  vehicles    Vehicle[]
+  checklistTemplates ChecklistTemplate[]
+  inspections Inspection[]
+  damages     Damage[]
+  documents   Document[]
+  notifications Notification[]
+  auditLogs   AuditLog[]
+  settings    TenantSettings?
+  
+  @@map("tenants")
+}
+
+model TenantSettings {
+  id              String @id @default(uuid())
+  tenantId        String @unique @map("tenant_id")
+  tenant          Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  // Configurações de vistoria
+  obrigarFotoVeiculoCompleto Boolean @default(true) @map("obrigar_foto_veiculo_completo")
+  obrigarAssinaturaCondutor  Boolean @default(true) @map("obrigar_assinatura_condutor")
+  obrigarAssinaturaVistoriador Boolean @default(true) @map("obrigar_assinatura_vistoriador")
+  obrigarGeolocalizacao      Boolean @default(true) @map("obrigar_geolocalizacao")
+  permitirRascunho           Boolean @default(true) @map("permitir_rascunho")
+  
+  // Configurações de alertas
+  alertaDiasAntesVencimentoDoc Int @default(30) @map("alerta_dias_antes_vencimento_doc")
+  alertaNovaAvaria           Boolean @default(true) @map("alerta_nova_avaria")
+  alertaVistoriaPendente     Boolean @default(true) @map("alerta_vistoria_pendente")
+  
+  // Configurações de notificações
+  notificacaoEmail           Boolean @default(true) @map("notificacao_email")
+  notificacaoSistema         Boolean @default(true) @map("notificacao_sistema")
+  
+  // Configurações de checklist
+  checklistPadraoId          String? @map("checklist_padrao_id")
+  
+  // Personalização
+  corPrimaria                String? @map("cor_primaria")
+  corSecundaria              String? @map("cor_secundaria")
+  
+  dataCriacao     DateTime @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime @updatedAt @map("data_atualizacao")
+  
+  @@map("tenant_settings")
+}
+
+model Branch {
+  id          String   @id @default(uuid())
+  tenantId    String   @map("tenant_id")
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  nome        String
+  codigo      String?  // Código interno da filial
+  
+  // Endereço
+  cep         String?
+  logradouro  String?
+  numero      String?
+  complemento String?
+  bairro      String?
+  cidade      String?
+  estado      String?  @db.Char(2)
+  
+  // Contato
+  telefone    String?
+  email       String?
+  
+  // Gestão
+  gestorId    String?  @map("gestor_id")
+  gestor      User?    @relation("BranchManager", fields: [gestorId], references: [id])
+  
+  observacoes String?  @db.Text
+  
+  // Datas
+  dataCriacao DateTime @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime @updatedAt @map("data_atualizacao")
+  
+  // Relacionamentos
+  users       User[]
+  vehicles    Vehicle[]
+  inspections Inspection[]
+  
+  @@unique([tenantId, codigo])
+  @@map("branches")
+}
+
+// =====================================================
+// 2. USUÁRIOS E AUTENTICAÇÃO
+// =====================================================
+
+model User {
+  id          String   @id @default(uuid())
+  tenantId    String?  @map("tenant_id")
+  tenant      Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  branchId    String?  @map("branch_id")
+  branch      Branch?  @relation(fields: [branchId], references: [id])
+  
+  // Dados pessoais
+  nome        String
+  email       String
+  telefone    String?
+  cpf         String?
+  fotoUrl     String?  @map("foto_url")
+  
+  // Autenticação
+  senhaHash   String   @map("senha_hash")
+  
+  // Perfil e permissões
+  perfil      UserPerfil @default(INSPECTOR)
+  status      UserStatus @default(ATIVO)
+  
+  // Configurações
+  emailVerificado Boolean @default(false) @map("email_verificado")
+  doisFatoresAtivo Boolean @default(false) @map("dois_fatores_ativo")
+  
+  // Datas
+  ultimoAcesso DateTime? @map("ultimo_acesso")
+  dataCriacao DateTime @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime @updatedAt @map("data_atualizacao")
+  
+  // Soft delete
+  deletedAt   DateTime? @map("deleted_at")
+  
+  // Relacionamentos
+  branchesManaged Branch[] @relation("BranchManager")
+  inspectionsAsInspector Inspection[] @relation("InspectorInspections")
+  inspectionsAsDriver Inspection[] @relation("DriverInspections")
+  damagesIdentified Damage[] @relation("DamageIdentifier")
+  auditLogs   AuditLog[]
+  refreshTokens RefreshToken[]
+  notifications Notification[]
+  
+  @@unique([tenantId, email])
+  @@map("users")
+}
+
+model RefreshToken {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  token       String   @unique
+  expiresAt   DateTime @map("expires_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  revokedAt   DateTime? @map("revoked_at")
+  ipAddress   String?  @map("ip_address")
+  userAgent   String?  @map("user_agent")
+  
+  @@map("refresh_tokens")
+}
+
+// =====================================================
+// 3. VEÍCULOS
+// =====================================================
+
+model Vehicle {
+  id          String   @id @default(uuid())
+  tenantId    String   @map("tenant_id")
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  branchId    String?  @map("branch_id")
+  branch      Branch?  @relation(fields: [branchId], references: [id])
+  
+  // Identificação
+  placa       String
+  renavam     String?
+  chassi      String?
+  numeroPatrimonio String? @map("numero_patrimonio")
+  
+  // Características
+  marca       String
+  modelo      String
+  versao      String?
+  anoFabricacao Int    @map("ano_fabricacao")
+  anoModelo   Int      @map("ano_modelo")
+  cor         String
+  combustivel Combustivel
+  categoria   VehicleCategoria
+  tipo        VehicleTipo
+  
+  // Especificações
+  quilometragemAtual Int @default(0) @map("quilometragem_atual")
+  hodometro   Int?
+  capacidadeTanque Int? @map("capacidade_tanque")
+  
+  // Status
+  statusOperacional StatusOperacional @default(DISPONIVEL) @map("status_operacional")
+  statusDisponibilidade StatusDisponibilidade @default(ATIVO) @map("status_disponibilidade")
+  
+  // Aquisição
+  dataAquisicao DateTime? @map("data_aquisicao")
+  valorAquisicao Decimal? @db.Decimal(15, 2) @map("valor_aquisicao")
+  
+  // Documentação
+  vencimentoLicenciamento DateTime? @map("vencimento_licenciamento")
+  vencimentoSeguro        DateTime? @map("vencimento_seguro")
+  vencimentoVistoriaObrigatoria DateTime? @map("vencimento_vistoria_obrigatoria")
+  
+  // Localização
+  latitude    Decimal? @db.Decimal(10, 8)
+  longitude   Decimal? @db.Decimal(11, 8)
+  enderecoAtual String? @map("endereco_atual")
+  
+  // Fotos
+  fotoFrontalUrl String? @map("foto_frontal_url")
+  fotoTraseiraUrl String? @map("foto_traseira_url")
+  fotoLateralEsquerdaUrl String? @map("foto_lateral_esquerda_url")
+  fotoLateralDireitaUrl String? @map("foto_lateral_direita_url")
+  
+  // Observações
+  observacoes String?  @db.Text
+  
+  // Datas
+  dataCriacao DateTime @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime @updatedAt @map("data_atualizacao")
+  deletedAt   DateTime? @map("deleted_at")
+  
+  // Relacionamentos
+  inspections Inspection[]
+  damages     Damage[]
+  documents   Document[]
+  statusHistory VehicleStatusHistory[]
+  
+  @@unique([tenantId, placa])
+  @@map("vehicles")
+}
+
+model VehicleStatusHistory {
+  id          String   @id @default(uuid())
+  vehicleId   String   @map("vehicle_id")
+  vehicle     Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  
+  statusAnterior StatusOperacional @map("status_anterior")
+  statusNovo     StatusOperacional @map("status_novo")
+  
+  motivo      String?
+  observacoes String?  @db.Text
+  
+  changedById String?  @map("changed_by_id")
+  
+  dataMudanca DateTime @default(now()) @map("data_mudanca")
+  
+  @@map("vehicle_status_history")
+}
+
+// =====================================================
+// 4. CHECKLISTS DINÂMICOS
+// =====================================================
+
+model ChecklistTemplate {
+  id          String   @id @default(uuid())
+  tenantId    String   @map("tenant_id")
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  nome        String
+  descricao   String?  @db.Text
+  
+  // Configurações
+  tipoVistoria TipoVistoria @map("tipo_vistoria")
+  tipoVeiculo VehicleTipo[] // Aplica-se a quais tipos de veículo
+  
+  // Status
+  ativo       Boolean  @default(true)
+  padrao      Boolean  @default(false) // É o checklist padrão?
+  
+  // Versão
+  versao      Int      @default(1)
+  
+  // Datas
+  dataCriacao DateTime @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime @updatedAt @map("data_atualizacao")
+  
+  // Relacionamentos
+  sections    ChecklistSection[]
+  inspections Inspection[]
+  
+  @@map("checklist_templates")
+}
+
+model ChecklistSection {
+  id          String   @id @default(uuid())
+  templateId  String   @map("template_id")
+  template    ChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  
+  nome        String
+  descricao   String?  @db.Text
+  ordem       Int      @default(0)
+  
+  // Configurações
+  obrigatoria Boolean  @default(true)
+  
+  // Relacionamentos
+  items       ChecklistItem[]
+  
+  @@map("checklist_sections")
+}
+
+model ChecklistItem {
+  id          String   @id @default(uuid())
+  sectionId   String   @map("section_id")
+  section     ChecklistSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  
+  pergunta    String
+  descricao   String?  @db.Text
+  ordem       Int      @default(0)
+  
+  // Tipo de resposta
+  tipoResposta TipoResposta @map("tipo_resposta")
+  
+  // Configurações
+  obrigatorio Boolean  @default(true)
+  peso        Int      @default(1) // Peso para cálculo de score
+  
+  // Opções (para tipos de seleção)
+  opcoes      Json?    // [{"valor": "sim", "label": "Sim"}, ...]
+  
+  // Regras condicionais
+  regraCondicional Json? @map("regra_condicional") // {"itemId": "xxx", "resposta": "nao", "acao": "mostrar"}
+  
+  // Fotos
+  fotoObrigatoria Boolean @default(false) @map("foto_obrigatoria")
+  maxFotos      Int     @default(3) @map("max_fotos")
+  
+  // Observações
+  observacaoObrigatoria Boolean @default(false) @map("observacao_obrigatoria")
+  observacaoCondicional Boolean @default(false) @map("observacao_condicional") // Obrigatória se resposta for negativa
+  
+  // Validação
+  valorMinimo   Decimal? @db.Decimal(10, 2) @map("valor_minimo")
+  valorMaximo   Decimal? @db.Decimal(10, 2) @map("valor_maximo")
+  
+  // Relacionamentos
+  responses     InspectionResponse[]
+  
+  @@map("checklist_items")
+}
+
+// =====================================================
+// 5. VISTORIAS
+// =====================================================
+
+model Inspection {
+  id          String   @id @default(uuid())
+  tenantId    String   @map("tenant_id")
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  branchId    String?  @map("branch_id")
+  branch      Branch?  @relation(fields: [branchId], references: [id])
+  
+  vehicleId   String   @map("vehicle_id")
+  vehicle     Vehicle  @relation(fields: [vehicleId], references: [id])
+  
+  templateId  String   @map("template_id")
+  template    ChecklistTemplate @relation(fields: [templateId], references: [id])
+  
+  // Tipo e status
+  tipo        TipoVistoria
+  status      InspectionStatus @default(RASCUNHO)
+  
+  // Protocolo único
+  protocolo   String   @unique // FLEET-YYYY-XXXXXX
+  
+  // Responsáveis
+  vistoriadorId String @map("vistoriador_id")
+  vistoriador   User   @relation("InspectorInspections", fields: [vistoriadorId], references: [id])
+  
+  condutorId  String?  @map("condutor_id")
+  condutor    User?    @relation("DriverInspections", fields: [condutorId], references: [id])
+  condutorNomeExterno String? @map("condutor_nome_externo") // Para condutores não cadastrados
+  condutorCpfExterno  String? @map("condutor_cpf_externo")
+  
+  // Quilometragem
+  kmInicial   Int?     @map("km_inicial")
+  kmFinal     Int?     @map("km_final")
+  
+  // Combustível
+  nivelCombustivel NivelCombustivel? @map("nivel_combustivel")
+  
+  // Geolocalização
+  latitude    Decimal? @db.Decimal(10, 8)
+  longitude   Decimal? @db.Decimal(11, 8)
+  endereco    String?
+  
+  // Datas
+  dataInicio  DateTime @default(now()) @map("data_inicio")
+  dataFim     DateTime? @map("data_fim")
+  dataAgendada DateTime? @map("data_agendada")
+  
+  // Resultado
+  score       Decimal? @db.Decimal(5, 2) // Pontuação da vistoria (0-100)
+  resultado   InspectionResultado?
+  
+  // Observações
+  observacoesGerais String? @db.Text @map("observacoes_gerais")
+  
+  // Comparação
+  vistoriaBaseId String? @map("vistoria_base_id") // Vistoria anterior para comparação
+  
+  // Datas sistema
+  dataCriacao DateTime @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime @updatedAt @map("data_atualizacao")
+  
+  // Relacionamentos
+  responses   InspectionResponse[]
+  photos      InspectionPhoto[]
+  videos      InspectionVideo[]
+  signatures  Signature[]
+  damages     Damage[]
+  pdfUrl      String?  @map("pdf_url")
+  
+  @@index([tenantId, status])
+  @@index([vehicleId, dataInicio])
+  @@index([protocolo])
+  @@map("inspections")
+}
+
+model InspectionResponse {
+  id          String   @id @default(uuid())
+  inspectionId String  @map("inspection_id")
+  inspection  Inspection @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  
+  itemId      String   @map("item_id")
+  item        ChecklistItem @relation(fields: [itemId], references: [id])
+  
+  // Resposta
+  resposta    String   // Pode ser "sim", "nao", "conforme", "nao_conforme", texto, número, etc
+  respostaTexto String? @map("resposta_texto") // Para respostas textuais longas
+  respostaJson Json?   @map("resposta_json") // Para respostas complexas (múltipla escolha, etc)
+  
+  // Validação
+  conforme    Boolean?
+  
+  // Observações
+  observacoes String?  @db.Text
+  
+  // Fotos anexadas a esta resposta
+  fotos       Json?    // ["url1", "url2", ...]
+  
+  // Datas
+  respondidoEm DateTime @default(now()) @map("respondido_em")
+  
+  @@unique([inspectionId, itemId])
+  @@map("inspection_responses")
+}
+
+model InspectionPhoto {
+  id          String   @id @default(uuid())
+  inspectionId String  @map("inspection_id")
+  inspection  Inspection @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  
+  // Categoria da foto
+  categoria   PhotoCategoria
+  
+  // Referência ao item do checklist (opcional)
+  itemId      String?  @map("item_id")
+  
+  // URL e metadados
+  url         String
+  thumbnailUrl String? @map("thumbnail_url")
+  nomeArquivo String   @map("nome_arquivo")
+  tamanhoBytes Int     @map("tamanho_bytes")
+  mimeType    String   @map("mime_type")
+  
+  // Marcação de danos na foto
+  marcacoes   Json?    // [{"x": 100, "y": 200, "tipo": "amassado", "descricao": "..."}]
+  
+  // Geolocalização da foto
+  latitude    Decimal? @db.Decimal(10, 8)
+  longitude   Decimal? @db.Decimal(11, 8)
+  
+  // Metadados EXIF
+  exifData    Json?    @map("exif_data")
+  
+  // Descrição
+  descricao   String?  @db.Text
+  
+  dataCaptura DateTime @default(now()) @map("data_captura")
+  
+  @@map("inspection_photos")
+}
+
+model InspectionVideo {
+  id          String   @id @default(uuid())
+  inspectionId String  @map("inspection_id")
+  inspection  Inspection @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  
+  url         String
+  nomeArquivo String   @map("nome_arquivo")
+  tamanhoBytes Int     @map("tamanho_bytes")
+  duracaoSegundos Int? @map("duracao_segundos")
+  mimeType    String   @map("mime_type")
+  
+  thumbnailUrl String? @map("thumbnail_url")
+  
+  descricao   String?  @db.Text
+  
+  dataCaptura DateTime @default(now()) @map("data_captura")
+  
+  @@map("inspection_videos")
+}
+
+model Signature {
+  id          String   @id @default(uuid())
+  inspectionId String  @map("inspection_id")
+  inspection  Inspection @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  
+  tipo        SignatureTipo
+  
+  // Quem assinou
+  assinadoPorId String? @map("assinado_por_id")
+  assinadoPorNome String @map("assinado_por_nome")
+  assinadoPorCpf  String? @map("assinado_por_cpf")
+  
+  // Dados da assinatura
+  url         String   // Imagem da assinatura
+  dadosAssinatura Json @map("dados_assinatura") // Coordenadas do traço, etc
+  
+  // Evidências
+  ipAddress   String?  @map("ip_address")
+  userAgent   String?  @map("user_agent")
+  dispositivo String?  // Modelo do dispositivo
+  
+  dataAssinatura DateTime @default(now()) @map("data_assinatura")
+  
+  @@map("signatures")
+}
+
+// =====================================================
+// 6. AVARIAS E OCORRÊNCIAS
+// =====================================================
+
+model Damage {
+  id          String   @id @default(uuid())
+  tenantId    String   @map("tenant_id")
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  vehicleId   String   @map("vehicle_id")
+  vehicle     Vehicle  @relation(fields: [vehicleId], references: [id])
+  
+  inspectionId String  @map("inspection_id")
+  inspection  Inspection @relation(fields: [inspectionId], references: [id])
+  
+  // Identificação
+  codigo      String   @unique // DAMAGE-YYYY-XXXXXX
+  
+  // Tipo e localização
+  tipo        DamageTipo
+  localizacao DamageLocalizacao
+  lado        DamageLado?
+  
+  // Descrição
+  descricao   String   @db.Text
+  severidade  DamageSeveridade
+  
+  // Status
+  status      DamageStatus @default(NOVA)
+  
+  // Identificação
+  identificadoPorId String @map("identificado_por_id")
+  identificadoPor User   @relation("DamageIdentifier", fields: [identificadoPorId], references: [id])
+  
+  dataIdentificacao DateTime @default(now()) @map("data_identificacao")
+  
+  // Responsabilidade
+  responsavelTipo ResponsabilidadeTipo? @map("responsavel_tipo")
+  responsavelId   String? @map("responsavel_id")
+  responsavelNome String? @map("responsavel_nome")
+  
+  // Custo e reparo
+  custoEstimado   Decimal? @db.Decimal(15, 2) @map("custo_estimado")
+  custoReal       Decimal? @db.Decimal(15, 2) @map("custo_real")
+  oficinaNome     String?  @map("oficina_nome")
+  oficinaContato  String?  @map("oficina_contato")
+  dataReparo      DateTime? @map("data_reparo")
+  
+  // Observações
+  observacoes     String?  @db.Text
+  
+  // Datas
+  dataCriacao     DateTime @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime @updatedAt @map("data_atualizacao")
+  
+  // Relacionamentos
+  photos          DamagePhoto[]
+  
+  @@index([tenantId, status])
+  @@index([vehicleId, status])
+  @@map("damages")
+}
+
+model DamagePhoto {
+  id          String   @id @default(uuid())
+  damageId    String   @map("damage_id")
+  damage      Damage   @relation(fields: [damageId], references: [id], onDelete: Cascade)
+  
+  url         String
+  thumbnailUrl String? @map("thumbnail_url")
+  descricao   String?  @db.Text
+  
+  // Marcação na foto
+  marcacoes   Json?    // Coordenadas do dano na imagem
+  
+  dataCaptura DateTime @default(now()) @map("data_captura")
+  
+  @@map("damage_photos")
+}
+
+// =====================================================
+// 7. DOCUMENTOS
+// =====================================================
+
+model Document {
+  id          String   @id @default(uuid())
+  tenantId    String   @map("tenant_id")
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  vehicleId   String?  @map("vehicle_id")
+  vehicle     Vehicle? @relation(fields: [vehicleId], references: [id])
+  
+  // Tipo e identificação
+  tipo        DocumentTipo
+  numero      String?
+  
+  // Descrição
+  titulo      String
+  descricao   String?  @db.Text
+  
+  // Arquivo
+  url         String
+  nomeArquivo String   @map("nome_arquivo")
+  tamanhoBytes Int     @map("tamanho_bytes")
+  mimeType    String   @map("mime_type")
+  
+  // Validade
+  dataEmissao DateTime? @map("data_emissao")
+  dataValidade DateTime? @map("data_validade")
+  
+  // Status
+  status      DocumentStatus @default(ATIVO)
+  
+  // Alerta
+  alertaEnviado Boolean @default(false) @map("alerta_enviado")
+  
+  // Observações
+  observacoes String?  @db.Text
+  
+  // Datas
+  dataCriacao DateTime @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime @updatedAt @map("data_atualizacao")
+  
+  @@index([tenantId, tipo])
+  @@index([vehicleId, tipo])
+  @@index([dataValidade])
+  @@map("documents")
+}
+
+// =====================================================
+// 8. NOTIFICAÇÕES
+// =====================================================
+
+model Notification {
+  id          String   @id @default(uuid())
+  tenantId    String   @map("tenant_id")
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  userId      String?  @map("user_id")
+  user        User?    @relation(fields: [userId], references: [id])
+  
+  // Conteúdo
+  tipo        NotificationTipo
+  titulo      String
+  mensagem    String   @db.Text
+  
+  // Dados relacionados
+  entidadeTipo String? @map("entidade_tipo") // "vehicle", "inspection", "damage", etc
+  entidadeId   String? @map("entidade_id")
+  
+  // Link (para navegação no frontend)
+  link        String?
+  
+  // Status
+  lida        Boolean  @default(false)
+  dataLeitura DateTime? @map("data_leitura")
+  
+  // Canais
+  enviadoEmail Boolean @default(false) @map("enviado_email")
+  enviadoPush  Boolean @default(false) @map("enviado_push")
+  
+  // Datas
+  dataCriacao DateTime @default(now()) @map("data_criacao")
+  
+  @@index([userId, lida])
+  @@index([tenantId, tipo])
+  @@map("notifications")
+}
+
+// =====================================================
+// 9. AUDITORIA E LOGS
+// =====================================================
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  tenantId    String?  @map("tenant_id")
+  tenant      Tenant?  @relation(fields: [tenantId], references: [id])
+  
+  userId      String?  @map("user_id")
+  user        User?    @relation(fields: [userId], references: [id])
+  
+  // Ação
+  acao        AuditAcao
+  entidadeTipo String  @map("entidade_tipo")
+  entidadeId   String  @map("entidade_id")
+  
+  // Dados
+  dadosAnteriores Json? @map("dados_anteriores")
+  dadosNovos      Json? @map("dados_novos")
+  
+  // Contexto
+  ipAddress   String?  @map("ip_address")
+  userAgent   String?  @map("user_agent")
+  endpoint    String?
+  metodoHttp  String?  @map("metodo_http")
+  
+  // Descrição
+  descricao   String?  @db.Text
+  
+  dataEvento  DateTime @default(now()) @map("data_evento")
+  
+  @@index([tenantId, dataEvento])
+  @@index([userId, dataEvento])
+  @@index([entidadeTipo, entidadeId])
+  @@map("audit_logs")
+}
+
+// =====================================================
+// ENUMS
+// =====================================================
+
+enum Plano {
+  TRIAL
+  BASICO
+  PROFISSIONAL
+  EMPRESARIAL
+}
+
+enum TenantStatus {
+  ATIVO
+  SUSPENSO
+  CANCELADO
+  PENDENTE
+}
+
+enum UserPerfil {
+  SUPER_ADMIN
+  ADMIN
+  FLEET_MANAGER
+  INSPECTOR
+  DRIVER
+  AUDITOR
+}
+
+enum UserStatus {
+  ATIVO
+  INATIVO
+  BLOQUEADO
+  PENDENTE
+}
+
+enum Combustivel {
+  GASOLINA
+  ETANOL
+  FLEX
+  DIESEL
+  GNV
+  ELETRICO
+  HIBRIDO
+}
+
+enum VehicleCategoria {
+  PASSEIO
+  SUV
+  CAMINHONETE
+  CAMINHAO
+  MOTO
+  VAN
+  ONIBUS
+  TRATOR
+  IMPLEMENTO
+  OUTROS
+}
+
+enum VehicleTipo {
+  LEVE
+  MEDIO
+  PESADO
+  MOTO
+}
+
+enum StatusOperacional {
+  DISPONIVEL
+  EM_USO
+  EM_MANUTENCAO
+  BLOQUEADO
+  SINISTRADO
+  RESERVADO
+  INATIVO
+}
+
+enum StatusDisponibilidade {
+  ATIVO
+  INATIVO
+}
+
+enum TipoVistoria {
+  ENTREGA
+  DEVOLUCAO
+  ENTRADA
+  SAIDA
+  TRANSFERENCIA
+  PRE_USO_DIARIO
+  CHECKLIST_ROTINA
+  POS_SINISTRO
+  MANUTENCAO
+  AUDITORIA_INTERNA
+  EXTRAORDINARIA
+  ENCERRAMENTO_CONTRATO
+}
+
+enum TipoResposta {
+  SIM_NAO
+  CONFORME_NAO_CONFORME
+  TEXTO_CURTO
+  TEXTO_LONGO
+  NUMERO
+  DATA
+  HORA
+  FOTO
+  MULTIPLAS_FOTOS
+  VIDEO
+  SELECAO_UNICA
+  MULTIPLA_ESCOLHA
+  ASSINATURA
+  GEOLOCALIZACAO
+  HODOMETRO
+  UPLOAD_DOCUMENTO
+}
+
+enum InspectionStatus {
+  RASCUNHO
+  EM_ANDAMENTO
+  AGUARDANDO_APROVACAO
+  APROVADA
+  REPROVADA
+  CANCELADA
+  CONCLUIDA
+}
+
+enum InspectionResultado {
+  APROVADO
+  REPROVADO
+  APROVADO_COM_RESSALVAS
+  PENDENTE
+}
+
+enum NivelCombustivel {
+  VAZIO
+  UM_QUARTO
+  METADE
+  TRES_QUARTOS
+  CHEIO
+}
+
+enum PhotoCategoria {
+  GERAL
+  FRONTAL
+  TRASEIRA
+  LATERAL_ESQUERDA
+  LATERAL_DIREITA
+  INTERIOR
+  PAINEL
+  DOCUMENTO
+  AVARIA
+  ITEM_CHECKLIST
+  OUTROS
+}
+
+enum SignatureTipo {
+  VISTORIADOR
+  CONDUTOR
+  RESPONSAVEL
+  TESTEMUNHA
+}
+
+enum DamageTipo {
+  ARRANHAO
+  AMASSADO
+  QUEBRADO
+  FALTANDO
+  RASGADO
+  MANCHA
+  FURO
+  TRINCA
+  CORROSAO
+  DESGASTE
+  OUTROS
+}
+
+enum DamageLocalizacao {
+  PARACHOQUE_DIANTEIRO
+  PARACHOQUE_TRASEIRO
+  CAPO
+  PORTA_MALA
+  TETO
+  LATERAL_ESQUERDA
+  LATERAL_DIREITA
+  PARA_LAMA
+  FAROL
+  LANTERNA
+  VIDRO_PARA_BRISA
+  VIDRO_TRASEIRO
+  VIDRO_LATERAL
+  RODA
+  PNEU
+  RETROVISOR
+  INTERIOR
+  PAINEL
+  BANCO
+  OUTROS
+}
+
+enum DamageLado {
+  ESQUERDO
+  DIREITO
+  CENTRO
+}
+
+enum DamageSeveridade {
+  LEVE
+  MODERADO
+  GRAVE
+  CRITICO
+}
+
+enum DamageStatus {
+  NOVA
+  EM_ANALISE
+  APROVADA
+  EM_REPARO
+  FINALIZADA
+  RECUSADA
+}
+
+enum ResponsabilidadeTipo {
+  CONDUTOR
+  EMPRESA
+  TERCEIRO
+  SEGURADORA
+  NAO_IDENTIFICADO
+}
+
+enum DocumentTipo {
+  CRLV
+  SEGURO
+  CONTRATO
+  TERMO_RESPONSABILIDADE
+  LAUDO
+  NOTA_FISCAL
+  COMPROVANTE
+  CERTIFICADO
+  OUTROS
+}
+
+enum DocumentStatus {
+  ATIVO
+  VENCIDO
+  CANCELADO
+  PENDENTE
+}
+
+enum NotificationTipo {
+  DOCUMENTO_VENCENDO
+  DOCUMENTO_VENCIDO
+  NOVA_AVARIA
+  VISTORIA_PENDENTE
+  MANUTENCAO_PENDENTE
+  VEICULO_BLOQUEADO
+  DEVOLUCAO_DIVERGENCIA
+  SISTEMA
+  ALERTA
+}
+
+enum AuditAcao {
+  CRIAR
+  ATUALIZAR
+  EXCLUIR
+  VISUALIZAR
+  LOGIN
+  LOGOUT
+  EXPORTAR
+  APROVAR
+  REPROVAR
+  CANCELAR
+  OUTROS
+}
